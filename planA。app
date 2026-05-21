@@ -1,0 +1,264 @@
+import streamlit as st
+import json
+import datetime
+import os
+
+# ------------------------------------------------------------
+# 1. 数据层 (JSON 持久化)
+# ------------------------------------------------------------
+DATA_FILE = "war_data.json"
+
+def load_data():
+    if os.path.exists(DATA_FILE):
+        try:
+            with open(DATA_FILE, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except:
+            pass
+    # 默认数据结构
+    return {
+        "energy": 100,
+        "streak": 0,
+        "agents": [],
+        "logs": [],
+        "last_reset": "",
+        "daily_actions": {}  # 用于记录每日动作次数，防止刷分
+    }
+
+def save_data(data):
+    with open(DATA_FILE, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+# 加载数据
+data = load_data()
+
+# ------------------------------------------------------------
+# 2. 页面配置与 CSS (手机优先)
+# ------------------------------------------------------------
+st.set_page_config(
+    page_title="WarRoom 2026",
+    layout="centered",  # 手机用居中布局
+    initial_sidebar_state="collapsed"
+)
+
+# 注入CSS
+st.markdown("""
+<style>
+    /* 隐藏Streamlit默认元素 */
+    #MainMenu {visibility: hidden;}
+    footer {visibility: hidden;}
+    header {visibility: hidden;}
+    
+    /* 全局背景 */
+    .stApp {
+        background-color: #0E1117;
+    }
+    
+    /* 主容器边距 */
+    .main .block-container {
+        padding-top: 1rem;
+        padding-bottom: 1rem;
+        padding-left: 1rem;
+        padding-right: 1rem;
+    }
+    
+    /* 大按钮优化 (手机触控) */
+    .stButton>button {
+        height: 3.5rem !important;
+        font-size: 1.2rem !important;
+        border-radius: 10px !important;
+        width: 100% !important;
+        border: 1px solid #333 !important;
+        background-color: #1E1E1E !important;
+        color: white !important;
+    }
+    .stButton>button:hover {
+        border-color: #FF4B4B !important;
+        color: #FF4B4B !important;
+    }
+    
+    /* 进度条颜色 */
+    .stProgress > div > div > div > div {
+        background-color: #FF4B4B;
+    }
+    
+    /* 容器卡片 */
+    div[data-testid="stContainer"] {
+        border: 1px solid #333;
+        border-radius: 10px;
+        padding: 1rem;
+        margin-bottom: 1rem;
+        background-color: #1E1E1E;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+# ------------------------------------------------------------
+# 3. 状态管理与每日重置
+# ------------------------------------------------------------
+if 'energy' not in st.session_state:
+    st.session_state.energy = data.get("energy", 100)
+if 'streak' not in st.session_state:
+    st.session_state.streak = data.get("streak", 0)
+
+today = datetime.date.today().isoformat()
+# 每天第一次打开时恢复能量
+if data.get("last_reset") != today:
+    st.session_state.energy = min(100, st.session_state.energy + 40)  # 每天恢复40能量
+    data["last_reset"] = today
+    data["daily_actions"] = {}  # 清空每日动作计数
+    save_data(data)
+
+# ------------------------------------------------------------
+# 4. 核心函数
+# ------------------------------------------------------------
+def do_action(action_id, cost, limit=999):
+    """执行动作，带防刷机制"""
+    if "daily_actions" not in data:
+        data["daily_actions"] = {}
+    
+    # 获取今日该动作的次数
+    action_key = f"{today}_{action_id}"
+    current_count = data["daily_actions"].get(action_key, 0)
+    
+    if current_count >= limit:
+        st.warning(f"今日已达上限 ({limit}次)")
+        return False
+    
+    # 扣除能量
+    st.session_state.energy = max(0, min(100, st.session_state.energy - cost))
+    
+    # 记录日志
+    if cost > 0:  # 消耗能量的动作才算连胜
+        st.session_state.streak += 1
+        data["logs"].append(f"✅ {datetime.datetime.now().strftime('%H:%M')} 完成任务")
+    elif action_id == "planb":  # Plan B 特殊处理
+        st.session_state.streak = 0
+        data["logs"].append(f"🛑 {datetime.datetime.now().strftime('%H:%M')} 触发Plan B，连胜归零")
+    
+    # 更新计数器
+    data["daily_actions"][action_key] = current_count + 1
+    
+    # 保存状态
+    data["energy"] = st.session_state.energy
+    data["streak"] = st.session_state.streak
+    save_data(data)
+    return True
+
+# ------------------------------------------------------------
+# 5. 主界面 UI
+# ------------------------------------------------------------
+
+# --- 顶部状态栏 ---
+energy = st.session_state.energy
+st.progress(energy / 100, text=f"⚡ 能量: {energy:.0f}/100")
+
+cols = st.columns(3)
+with cols[0]:
+    st.metric("🔥 连胜", f"{st.session_state.streak} 天")
+with cols[1]:
+    total_profit = sum(agent.get('profit', 0) for agent in data.get('agents', []))
+    st.metric("💰 利润", f"¥{total_profit:.0f}")
+with cols[2]:
+    ddl = (datetime.date(2026, 6, 7) - datetime.date.today()).days
+    st.metric("⏰ 大考", f"{ddl}天")
+
+st.divider()
+
+# --- Tabs ---
+tab_task, tab_agent, tab_log = st.tabs(["🎯 任务", "🏢 代理", "📜 日志"])
+
+# ---- 任务 Tab ----
+with tab_task:
+    st.header("今日作战指令")
+    
+    tasks = [
+        {"id": "micro", "name": "微习惯", "desc": "看一眼书/题", "cost": -5, "limit": 3},
+        {"id": "study", "name": "死磕学习", "desc": "真题/背书", "cost": 35, "limit": 2},
+        {"id": "biz", "name": "搞钱运营", "desc": "回消息/发帖", "cost": 10, "limit": 999},
+        {"id": "sleep", "name": "强制休眠", "desc": "关机睡觉", "cost": -50, "limit": 1},
+        {"id": "planb", "name": "Plan B", "desc": "放弃今日", "cost": 0, "limit": 1}
+    ]
+
+    for task in tasks:
+        with st.container(border=True):
+            st.subheader(task["name"])
+            st.caption(task["desc"])
+            
+            cost_text = f"+{abs(task['cost'])}" if task['cost'] < 0 else f"-{task['cost']}"
+            st.markdown(f"**{cost_text} 能量**")
+
+            if st.button("执 行", key=task['id'], use_container_width=True):
+                if do_action(task['id'], task['cost'], task['limit']):
+                    st.rerun()
+
+# ---- 代理 Tab ----
+with tab_agent:
+    st.header("代理管理")
+    
+    # 添加代理
+    with st.expander("➕ 添加代理", expanded=False):
+        with st.form("add_agent", clear_on_submit=True):
+            name = st.text_input("代理昵称")
+            rate = st.slider("分成比例 (%)", 0, 100, 50)
+            if st.form_submit_button("确认添加"):
+                if name:
+                    data['agents'].append({
+                        "id": len(data['agents']) + 1,
+                        "name": name,
+                        "rate": rate,
+                        "sales": 0,
+                        "profit": 0
+                    })
+                    save_data(data)
+                    st.rerun()
+
+    # 录入业绩
+    with st.expander("💰 录入业绩", expanded=False):
+        if data['agents']:
+            with st.form("add_order", clear_on_submit=True):
+                # 选择代理
+                agent_options = {a['id']: a['name'] for a in data['agents']}
+                agent_id = st.selectbox("选择代理", options=list(agent_options.keys()), format_func=lambda x: agent_options[x])
+                amount = st.number_input("订单金额", min_value=0.0, step=100.0)
+                if st.form_submit_button("确认入账"):
+                    if amount > 0:
+                        for agent in data['agents']:
+                            if agent['id'] == agent_id:
+                                profit = amount * (1 - agent['rate'] / 100)
+                                agent['sales'] += amount
+                                agent['profit'] += profit
+                                data['logs'].append(f"💰 {datetime.datetime.now().strftime('%H:%M')} 入账 ¥{amount}")
+                                save_data(data)
+                                st.rerun()
+                                break
+        else:
+            st.info("请先添加代理")
+
+    # 业绩榜
+    st.subheader("🏆 业绩榜")
+    if data['agents']:
+        import pandas as pd
+        df = pd.DataFrame(data['agents'])[['name', 'sales', 'profit']]
+        st.dataframe(df, use_container_width=True, hide_index=True)
+    else:
+        st.info("暂无代理，快去招募！")
+
+# ---- 日志 Tab ----
+with tab_log:
+    st.header("行动日志")
+    if data['logs']:
+        for log in reversed(data['logs'][-20:]):
+            st.text(log)
+    else:
+        st.text("寂静无声...去创造历史吧！")
+
+# ------------------------------------------------------------
+# 6. 退出时保存 (兜底)
+# ------------------------------------------------------------
+data["energy"] = st.session_state.energy
+data["streak"] = st.session_state.streak
+save_data(data)
+
+st.divider()
+st.caption("WarRoom 2026 | 特种兵专用")
